@@ -3,7 +3,7 @@ loadAPI(17);
 host.defineController(
   "Stoogs",
   "PluginRandomizer",
-  "1.5.1",
+  "1.6.0",
   "a3f7c912-84d1-4e6b-b50a-7e2d19f6c8b3",
   "Stoogs"
 );
@@ -13,6 +13,19 @@ var DIRECT_RESOLUTION = 10000;
 var VOL_FLOOR = 0.6;
 var ATTACK_CEIL = 0.3;
 var NUDGE_PROBABILITY = 0.25;
+
+var MAIN_CONTROL_KEYWORDS = [
+  "cutoff", "resonance", "reso", "filter",
+  "osc", "wave", "shape", "pitch", "tune", "detune", "unison", "pulse",
+  "attack", "decay", "sustain", "release",
+  "lfo", "rate", "depth", "speed",
+  "mix",
+  "drive", "noise", "saturat",
+  "delay", "reverb", "chorus", "phaser", "flanger",
+  "feedback", "wet", "dry",
+  "pan", "spread", "glide", "portamento",
+  "amount", "env", "freq"
+];
 
 var cursorDevice;
 var remoteControls;
@@ -33,6 +46,7 @@ var deviceName = "(none)";
 var amountSetting;
 var pagesSetting;
 var nudgeSetting;
+var mainOnlySetting;
 
 function init() {
   var cursorTrack = host.createCursorTrack(
@@ -115,7 +129,8 @@ function init() {
   var doc = host.getDocumentState();
 
   amountSetting = doc.getNumberSetting("Amount", "Randomizer", 0, 100, 1, "%", 50);
-  pagesSetting = doc.getNumberSetting("Pages", "Randomizer", 1, 64, 1, "", 8);
+  pagesSetting = doc.getNumberSetting("Pages", "Randomizer", 1, 64, 1, "", 64);
+  mainOnlySetting = doc.getEnumSetting("Main Controls Only", "Randomizer", ["Off", "On"], "Off");
   nudgeSetting = doc.getNumberSetting("Nudge %", "Nudge", 0, 10, 0.5, "%", 2);
 
   doc
@@ -142,7 +157,7 @@ function init() {
       diagnose();
     });
 
-  println("[Randomizer] v1.5 ready.");
+  println("[Randomizer] v1.6 ready.");
 }
 
 // --- Safety rules for specific parameter types ---
@@ -176,6 +191,20 @@ function clampForParam(val, name, id) {
   return val;
 }
 
+function isMainOnly() {
+  return mainOnlySetting.get() === "On";
+}
+
+function isMainControl(name, id) {
+  var n = (name || "").toLowerCase();
+  var d = (id || "").toLowerCase();
+  for (var i = 0; i < MAIN_CONTROL_KEYWORDS.length; i++) {
+    var kw = MAIN_CONTROL_KEYWORDS[i];
+    if (n.indexOf(kw) >= 0 || d.indexOf(kw) >= 0) return true;
+  }
+  return false;
+}
+
 function diagnose() {
   var dpKeys = directParamIds;
   println("=== RANDOMIZER DIAGNOSTICS ===");
@@ -183,6 +212,7 @@ function diagnose() {
   println("RC pages: " + pageCount);
   println("Direct params: " + dpKeys.length);
   println("Safety: vol floor=" + VOL_FLOOR + " atk ceil=" + ATTACK_CEIL);
+  println("Main Controls Only: " + mainOnlySetting.get());
   println(
     "Amount: " +
       Math.round(amountSetting.get() * 100) +
@@ -274,8 +304,10 @@ function walkRcNudgePages(current, total, nudge) {
 
 function nudgeRcPage(nudge) {
   var count = 0;
+  var mainOnly = isMainOnly();
   for (var i = 0; i < 8; i++) {
     if (!rcParamExists[i]) continue;
+    if (mainOnly && !isMainControl(rcParamNames[i], "")) continue;
     if (Math.random() > NUDGE_PROBABILITY) continue;
     count++;
     var sign = Math.random() < 0.5 ? -1.0 : 1.0;
@@ -294,17 +326,20 @@ function beginDirectNudge(nudge) {
     return;
   }
 
+  var mainOnly = isMainOnly();
+  var mTag = mainOnly ? " [MAIN ONLY]" : "";
   println(
     "[Randomizer] Direct nudge: " + deviceName +
-    " | " + nudge.toFixed(1) + "% | " + directParamIds.length + " params"
+    " | " + nudge.toFixed(1) + "% | " + directParamIds.length + " params" + mTag
   );
 
   var count = 0;
   var ups = 0;
   var downs = 0;
   for (var i = 0; i < directParamIds.length; i++) {
-    if (Math.random() > NUDGE_PROBABILITY) continue;
     var id = directParamIds[i];
+    if (mainOnly && !isMainControl(directParamNames[id] || "", id)) continue;
+    if (Math.random() > NUDGE_PROBABILITY) continue;
     var current = directParamValues[id] !== undefined ? directParamValues[id] : 0.5;
     var sign = Math.random() < 0.5 ? -1.0 : 1.0;
     var deviation = sign * Math.random() * (nudge / 100);
@@ -320,13 +355,14 @@ function beginDirectNudge(nudge) {
   }
 
   isRandomizing = false;
+  var mLabel = mainOnly ? " [Main]" : "";
   host.showPopupNotification(
-    "Nudge " + nudge.toFixed(1) + "% | " + count + "/" +
+    "Nudge " + nudge.toFixed(1) + "%" + mLabel + " | " + count + "/" +
     directParamIds.length + " | " + deviceName
   );
   println(
     "[Randomizer] Direct nudge: " + count + " touched (" +
-    ups + " up / " + downs + " down)"
+    ups + " up / " + downs + " down)" + mLabel
   );
 }
 
@@ -352,10 +388,11 @@ function beginRcRandomize(amount, fullRandom) {
   targetPages = Math.min(targetPages, pageCount);
   if (targetPages < 1) targetPages = 1;
 
+  var mTag = isMainOnly() ? " [MAIN ONLY]" : "";
   println(
     "[Randomizer] RC mode: " + deviceName +
     " | " + Math.round(amount) + "% | " +
-    targetPages + "/" + pageCount + " pages | fullRandom=" + fullRandom
+    targetPages + "/" + pageCount + " pages | fullRandom=" + fullRandom + mTag
   );
 
   remoteControls.selectedPageIndex().set(0);
@@ -383,8 +420,10 @@ function walkRcPages(current, total, amount, fullRandom) {
 
 function randomizeRcPage(amount, fullRandom) {
   var count = 0;
+  var mainOnly = isMainOnly();
   for (var i = 0; i < 8; i++) {
     if (!rcParamExists[i]) continue;
+    if (mainOnly && !isMainControl(rcParamNames[i], "")) continue;
     count++;
     var val = computeNewValue(rcParamValues[i], amount, fullRandom);
     val = clampForParam(val, rcParamNames[i], "");
@@ -402,8 +441,9 @@ function finishRcRandomize(total, amount, fullRandom) {
   isRandomizing = false;
 
   var label = fullRandom ? "Full Random" : Math.round(amount) + "%";
-  host.showPopupNotification(label + " | " + total + " pg | " + deviceName);
-  println("[Randomizer] RC done: " + label + " across " + total + " page(s)");
+  var mLabel = isMainOnly() ? " [Main]" : "";
+  host.showPopupNotification(label + mLabel + " | " + total + " pg | " + deviceName);
+  println("[Randomizer] RC done: " + label + mLabel + " across " + total + " page(s)");
 }
 
 // --- Direct Parameters path (fallback for plugins without RC pages) ---
@@ -416,15 +456,18 @@ function beginDirectRandomize(amount, fullRandom) {
     return;
   }
 
+  var mainOnly = isMainOnly();
+  var mTag = mainOnly ? " [MAIN ONLY]" : "";
   println(
     "[Randomizer] Direct mode: " + deviceName +
     " | " + Math.round(amount) + "% | " +
-    directParamIds.length + " params | fullRandom=" + fullRandom
+    directParamIds.length + " params | fullRandom=" + fullRandom + mTag
   );
 
   var count = 0;
   for (var i = 0; i < directParamIds.length; i++) {
     var id = directParamIds[i];
+    if (mainOnly && !isMainControl(directParamNames[id] || "", id)) continue;
     var current = directParamValues[id] !== undefined ? directParamValues[id] : 0.5;
     var val = computeNewValue(current, amount, fullRandom);
     val = clampForParam(val, directParamNames[id] || "", id);
@@ -439,8 +482,9 @@ function beginDirectRandomize(amount, fullRandom) {
   isRandomizing = false;
 
   var label = fullRandom ? "Full Random" : Math.round(amount) + "%";
-  host.showPopupNotification(label + " | " + count + " params (direct) | " + deviceName);
-  println("[Randomizer] Direct done: " + label + " on " + count + " params");
+  var mLabel = mainOnly ? " [Main]" : "";
+  host.showPopupNotification(label + mLabel + " | " + count + " params (direct) | " + deviceName);
+  println("[Randomizer] Direct done: " + label + mLabel + " on " + count + "/" + directParamIds.length + " params");
 }
 
 // --- Shared ---
